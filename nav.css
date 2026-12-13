@@ -1,0 +1,36 @@
+/* iOS-style translucent tab bar */
+.tabbar {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 500;
+  display: grid; grid-template-columns: repeat(4, 1fr);
+  height: calc(var(--tabbar-h) + var(--sab)); padding-bottom: var(--sab);
+  background: var(--bar-bg);
+  backdrop-filter: blur(24px) saturate(1.6); -webkit-backdrop-filter: blur(24px) saturate(1.6);
+  border-top: 0.5px solid var(--line);
+  transition: background var(--t-med) ease;
+}
+body[data-tab="reels"] .tabbar { background: rgba(0, 0, 0, 0.62); border-top-color: rgba(255,255,255,.12); --text: #fff; --text-2: rgba(255,255,255,.6); }
+
+.tab {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  color: var(--text-2); font-size: 10.5px; font-weight: 600; letter-spacing: .1px;
+  transition: color var(--t-fast) ease, transform var(--t-fast) var(--ease);
+}
+.tab:active { transform: scale(.92); }
+.tab.active { color: var(--text); }
+body:not([data-tab="reels"]) .tab.active { color: var(--tg-blue); }
+.tab .ic { width: 25px; height: 25px; transition: transform var(--t-med) var(--spring); }
+.tab.active .ic { transform: translateY(-1px) scale(1.06); }
+.tab.active .ic { stroke-width: 2.3; }
+.tab.active .ic.fillable { fill: currentColor; }
+
+.badge {
+  position: absolute; top: 3px; left: calc(50% + 6px); min-width: 17px; height: 17px; padding: 0 5px;
+  border-radius: 9px; background: var(--accent-2); color: #fff; font-size: 11px; font-weight: 700;
+  display: grid; place-items: center; transform: scale(0); transition: transform var(--t-med) var(--spring);
+  border: 1.5px solid #000;
+}
+.badge.show { transform: scale(1); }
+
+.tab .cut { stroke-width: 1.8; }
+.tab.active .ic.fillable .cut { fill: var(--bg-grouped); stroke: var(--bg-grouped); stroke-width: 1; }
+body[data-tab="reels"] .tab.active .ic.fillable .cut { fill: #000; stroke: #000; }

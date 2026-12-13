@@ -1,0 +1,28 @@
+.sheet { position: fixed; inset: 0; z-index: 2000; visibility: hidden; transition: visibility 0s linear var(--t-slow); }
+.sheet.open { visibility: visible; transition-delay: 0s; }
+.sheet .scrim { position: absolute; inset: 0; background: rgba(0,0,0,.5); opacity: 0; transition: opacity var(--t-med) ease; }
+.sheet.open .scrim { opacity: 1; }
+.sheet .panel {
+  position: absolute; left: 0; right: 0; bottom: 0; max-height: 88%; overflow-y: auto; overscroll-behavior: contain;
+  background: var(--bg-grouped); color: var(--text); border-radius: 26px 26px 0 0; padding: 8px 16px calc(18px + var(--sab));
+  transform: translateY(105%); transition: transform var(--t-slow) var(--ease); box-shadow: 0 -12px 40px rgba(0,0,0,.35);
+}
+.sheet.open .panel { transform: none; }
+.panel.dragging { transition: none; }
+.grab { display: flex; justify-content: center; padding: 6px 0 14px; touch-action: none; }
+.grab i { width: 38px; height: 5px; border-radius: 3px; background: var(--text-3); }
+
+.up-head { display: flex; flex-direction: column; align-items: center; gap: 8px; padding-bottom: 16px; }
+.up-head .avatar { width: 84px; height: 84px; box-shadow: 0 0 0 3px var(--bg-grouped), 0 0 0 5px var(--accent-2); }
+.up-head h3 { font-size: 19px; font-weight: 800; display: flex; align-items: center; gap: 6px; }
+.up-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 6px 0 16px; }
+.act-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 68px; border-radius: var(--r-m); background: var(--card); font-size: 12.5px; font-weight: 600; transition: transform var(--t-fast) var(--ease); }
+.act-tile:active { transform: scale(.95); }
+.act-tile .ic { width: 22px; height: 22px; }
+.act-tile.blue { color: var(--tg-blue); } .act-tile.red { color: #ff453a; } .act-tile.green { color: var(--ok); }
+.act-tile.on { background: color-mix(in srgb, var(--tg-blue) 16%, var(--card)); }
+.kv { background: var(--card); border-radius: var(--r-m); overflow: hidden; }
+.kv > div { display: flex; justify-content: space-between; padding: 13px 14px; font-size: 14.5px; position: relative; }
+.kv > div + div::before { content: ""; position: absolute; top: 0; left: 14px; right: 0; height: 0.5px; background: var(--line); }
+.kv span:first-child { color: var(--text-2); }
+.kv span:last-child { font-weight: 600; font-variant-numeric: tabular-nums; }

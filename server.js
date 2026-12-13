@@ -6,6 +6,11 @@ const path = require('path');
 const bodyParser = require('body-parser');
 const cors = require('cors');
 const FormData = require('form-data');
+const fs = require('fs');
+const crypto = require('crypto');
+const media = require('./lib/media');
+let compression = null;
+try { compression = require('compression'); } catch (e) { /* optional: gzip is skipped when not installed */ }
 
 process.on('uncaughtException', (err) => {
     console.error('Uncaught Exception occurred:', err);
@@ -15,8 +20,10 @@ process.on('unhandledRejection', (reason, promise) => {
 });
 
 const app = express();
+app.disable('x-powered-by');
+if (compression) app.use(compression());
 app.use(cors());
-app.use(bodyParser.json());
+app.use(bodyParser.json({ limit: '1mb' }));
 
 const PORT = process.env.PORT || 3000;
 const BOT_TOKEN = process.env.BOT_TOKEN;
@@ -51,6 +58,7 @@ const strings = {
         sending_audio: "Sending Audio...",
         video_not_found: "❌ Video not found.",
         error_fetch: "❌ Something went wrong or the video could not be found. Please send another video link.",
+        error_big: "❌ This video is too large to process. Please try a shorter video.",
         join_ch: "📢 Join Channel",
         join_gr: "👥 Join Group",
         add_gr: "➕ Add Bot to Group",
@@ -103,6 +111,7 @@ const strings = {
         sending_audio: "অডিও পাঠানো হচ্ছে...",
         video_not_found: "❌ ভিডিও পাওয়া যায়নি।",
         error_fetch: "❌ কোন একটি সমস্যা হচ্ছে অথবা ভিডিও টি খুজে পাওয়া যায়নি অন্য ভিডিও লিংক দিন।",
+        error_big: "❌ এই ভিডিওটি প্রসেস করার জন্য অনেক বড়। দয়া করে ছোট ভিডিও চেষ্টা করুন।",
         join_ch: "📢 চ্যানেলে জয়েন করুন",
         join_gr: "👥 গ্রুপে জয়েন করুন",
         add_gr: "➕ গ্রুপে বট যুক্ত করুন",
@@ -252,49 +261,79 @@ async function getUserProfileInfo(userId) {
     }
 }
 
-async function sendDynamicNotification(uploaderId, videoId, type, triggerUser = {}) {
-    if (!uploaderId || uploaderId.startsWith('-100')) return;
+// Saves an in-app notification (shown in the Mini App "Notification" tab).
+// The key is deterministic, so the same viewer liking/viewing the same video
+// again updates one entry instead of creating duplicates.
+// Returns true when the entry already existed (a repeat).
+async function storeNotification(uploaderId, type, videoId, triggerId, profile) {
     try {
+        const key = `${type}_${videoId}_${String(triggerId || 'x').replace(/[^0-9a-zA-Z-]/g, '')}`;
+        const ref = db.ref(`notifications/${uploaderId}/${key}`);
+        const existed = (await ref.once('value')).exists();
+        await ref.set({
+            type, videoId: String(videoId), fromId: String(triggerId || ''),
+            fromName: (profile && profile.name) || 'Anonymous',
+            fromPic: (profile && profile.photoUrl) || '',
+            ts: admin.database.ServerValue.TIMESTAMP,
+            read: false
+        });
+        // Keep the list short (occasional cleanup, newest 60 stay).
+        if (Math.random() < 0.1) {
+            const all = (await db.ref(`notifications/${uploaderId}`).once('value')).val() || {};
+            const keys = Object.keys(all).sort((x, y) => (all[y].ts || 0) - (all[x].ts || 0));
+            await Promise.all(keys.slice(60).map(k => db.ref(`notifications/${uploaderId}/${k}`).remove()));
+        }
+        return existed;
+    } catch (e) {
+        console.error('storeNotification failed:', e.message);
+        return false;
+    }
+}
+
+async function sendDynamicNotification(uploaderId, videoId, type, triggerUser = {}) {
+    if (!uploaderId || String(uploaderId).startsWith('-100')) return;
+    try {
+        const profile = await getUserProfileInfo(triggerUser.id).catch(() => ({ name: "Anonymous", photoUrl: '' }));
+        const repeated = await storeNotification(uploaderId, type, videoId, triggerUser.id, profile);
+
+        // A repeated view by the same person is not a new event: no extra Telegram message.
+        if (repeated && type === 'view') return;
+
         const settingsSnap = await db.ref(`users/${uploaderId}/settings`).once('value');
         const settings = settingsSnap.val() || {};
-        const notificationsEnabled = settings.notifications !== false;
+        if (settings.notifications === false) return;
 
-        if (notificationsEnabled) {
-            const lang = await getUserLang(uploaderId);
-            const str = strings[lang];
+        const lang = await getUserLang(uploaderId);
+        const str = strings[lang];
 
-            const videoSnap = await db.ref(`mini_app_videos/${videoId}`).once('value');
-            const video = videoSnap.val() || {};
-            const totalViews = video.views || 0;
-            const totalLikes = video.likes || 0;
+        const videoSnap = await db.ref(`mini_app_videos/${videoId}`).once('value');
+        const video = videoSnap.val() || {};
+        const totalViews = video.views || 0;
+        const totalLikes = video.likes || 0;
+        const viewerName = profile.name || "Anonymous";
 
-            const profile = await getUserProfileInfo(triggerUser.id).catch(() => ({ name: "Anonymous" }));
-            const viewerName = profile.name || "Anonymous";
+        let message = "";
+        if (type === 'view') {
+            message = `${str.notif_view_title}` +
+                      `👤 <b>${str.notif_name}:</b> ${viewerName}\n` +
+                      `📊 <b>${str.notif_total_views}:</b> ${totalViews}`;
+        } else if (type === 'like') {
+            message = `${str.notif_like_title}` +
+                      `👤 <b>${str.notif_name}:</b> ${viewerName}\n` +
+                      `📊 <b>${str.notif_total_likes}:</b> ${totalLikes}`;
+        } else if (type === 'save') {
+            message = `${str.notif_save_title}` +
+                      `👤 <b>${str.notif_name}:</b> ${viewerName}`;
+        }
+        if (!message) return;
 
-            let message = "";
-            if (type === 'view') {
-                message = `${str.notif_view_title}` +
-                          `👤 <b>${str.notif_name}:</b> ${viewerName}\n` +
-                          `📊 <b>${str.notif_total_views}:</b> ${totalViews}`;
-            } else if (type === 'like') {
-                message = `${str.notif_like_title}` +
-                          `👤 <b>${str.notif_name}:</b> ${viewerName}\n` +
-                          `📊 <b>${str.notif_total_likes}:</b> ${totalLikes}`;
-            } else if (type === 'save') {
-                message = `${str.notif_save_title}` +
-                          `👤 <b>${str.notif_name}:</b> ${viewerName}`;
-            }
-
-            const inlineKeyboard = [[{
+        await bot.sendMessage(uploaderId, message, {
+            parse_mode: 'HTML',
+            reply_markup: { inline_keyboard: [[{
                 text: str.check_video,
                 url: `https://t.me/SnapSavingBot/reels?startapp=${videoId}`
-            }]];
-
-            await bot.sendMessage(uploaderId, message, {
-                parse_mode: 'HTML',
-                reply_markup: { inline_keyboard: inlineKeyboard }
-            });
-        }
+            }]] }
+        });
     } catch (err) {
         console.error("Failed to send dynamic notification:", err.message);
     }
@@ -357,7 +396,19 @@ app.get('/api/admin/health', async (req, res) => {
     res.json(health);
 });
 app.get('/admin', (req, res) => { res.sendFile(path.join(__dirname, 'indexadmin.html')); });
-app.get('/reels', (req, res) => { res.sendFile(path.join(__dirname, 'reels.html')); });
+// Mini App: split into public/reels.html + /static/css + /static/js (cached, gzip).
+const PUBLIC_DIR = path.join(__dirname, 'public');
+app.use('/static', express.static(PUBLIC_DIR, {
+    maxAge: '1h',
+    etag: true,
+    setHeaders: (res, filePath) => {
+        if (/\.(woff2?|png|jpg|svg|webp)$/i.test(filePath)) res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
+    }
+}));
+app.get('/reels', (req, res) => {
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(path.join(PUBLIC_DIR, 'reels.html'));
+});
 
 app.get('/api/admin/data', async (req, res) => {
     try {
@@ -618,59 +669,100 @@ app.get('/api/user/lang', async (req, res) => {
     }
 });
 
+// ---------------------------------------------------------------------------
+// Telegram Mini App identity: when the app is opened from Telegram it sends
+// the signed initData; verify its HMAC so user ids can be trusted.
+// ---------------------------------------------------------------------------
+function verifyInitData(raw) {
+    try {
+        if (!raw || !BOT_TOKEN) return null;
+        const params = new URLSearchParams(raw);
+        const hash = params.get('hash');
+        if (!hash) return null;
+        params.delete('hash');
+        const dataCheck = [...params.entries()].map(([k, v]) => `${k}=${v}`).sort().join('\n');
+        const secret = crypto.createHmac('sha256', 'WebAppData').update(BOT_TOKEN).digest();
+        const calc = crypto.createHmac('sha256', secret).update(dataCheck).digest('hex');
+        if (calc.length !== hash.length || !crypto.timingSafeEqual(Buffer.from(calc), Buffer.from(hash))) return null;
+        const authDate = parseInt(params.get('auth_date') || '0', 10);
+        if (!authDate || Date.now() / 1000 - authDate > 7 * 86400) return null;
+        return JSON.parse(params.get('user'));
+    } catch (e) { return null; }
+}
+
+// Verified Telegram id when available, otherwise the id the app sent (keyboard
+// launches may not carry initData).
+function resolveUserId(req, fallback) {
+    const u = verifyInitData(req.headers['x-tg-init-data']);
+    if (u && u.id) return String(u.id);
+    const f = fallback !== undefined && fallback !== null ? String(fallback).replace(/[^0-9-]/g, '') : '';
+    return f || null;
+}
+
+// Short-lived cache: the feed, search and profile screens all read the same
+// (max 50) video list, so one Firebase read can serve many requests.
+let videoCache = { at: 0, data: null };
+async function getAllVideos(force = false) {
+    if (!force && videoCache.data && Date.now() - videoCache.at < 8000) return videoCache.data;
+    const snap = await db.ref('mini_app_videos').once('value');
+    videoCache = { at: Date.now(), data: snap.val() || {} };
+    return videoCache.data;
+}
+function invalidateVideoCache() { videoCache = { at: 0, data: null }; }
+
+async function getAds() {
+    const adminSnap = await db.ref('admin_settings/ads').once('value');
+    return adminSnap.val() || [];
+}
+
+// Adds the admin-panel ad caption and display fields to a stored video.
+function decorateVideo(id, raw, ads) {
+    const video = { id, ...raw };
+    if (ads.length > 0) {
+        const randomAd = ads[Math.floor(Math.random() * ads.length)];
+        video.caption = `<a href="${randomAd.link}" target="_blank" class="caption-link"><b>${randomAd.text}</b></a>`;
+    } else {
+        video.caption = `<a href="https://t.me/SnapSavingBot" target="_blank" class="caption-link"><b>Visit @SnapSavingBot for more videos!</b></a>`;
+    }
+    video.formattedSize = video.fileSize ? `${(video.fileSize / (1024 * 1024)).toFixed(2)} MB` : "Unknown Size";
+    video.formattedDate = video.timestamp ? new Date(video.timestamp).toLocaleDateString('en-US', { timeZone: 'Asia/Dhaka' }) : "Unknown Date";
+    return video;
+}
+
+async function getDecoratedVideos() {
+    const [data, ads] = await Promise.all([getAllVideos(), getAds()]);
+    return Object.keys(data).map(key => decorateVideo(key, data[key], ads))
+        .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+}
+
 app.post('/api/videos', async (req, res) => {
     try {
-        const { seenVideos, limit, offset } = req.body;
-        const pageLimit = Number.isInteger(limit) && limit > 0 ? limit : 10;
+        const { seenVideos, exclude, limit, offset, first } = req.body || {};
+        const pageLimit = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 30) : 10;
         const pageOffset = Number.isInteger(offset) && offset > 0 ? offset : 0;
 
-        const snap = await db.ref('mini_app_videos').once('value');
-        const data = snap.val() || {};
+        const videoList = await getDecoratedVideos();
 
-        const adminSnap = await db.ref('admin_settings').once('value');
-        const settings = adminSnap.val() || {};
-        const ads = settings.ads || [];
-        
-        let videoList = Object.keys(data).map(key => {
-            let video = { id: key, ...data[key] };
-
-            if (ads.length > 0) {
-                const randomAd = ads[Math.floor(Math.random() * ads.length)];
-                video.caption = `<a href="${randomAd.link}" target="_blank" class="caption-link"><b>${randomAd.text}</b></a>`;
-            } else {
-                video.caption = `<a href="https://t.me/SnapSavingBot" target="_blank" class="caption-link"><b>Visit @SnapSavingBot for more videos!</b></a>`;
-            }
-
-            const sizeMB = video.fileSize ? `${(video.fileSize / (1024 * 1024)).toFixed(2)} MB` : "Unknown Size";
-            const uploadDate = video.timestamp ? new Date(video.timestamp).toLocaleDateString('en-US', { timeZone: 'Asia/Dhaka' }) : "Unknown Date";
-            
-            video.formattedSize = sizeMB;
-            video.formattedDate = uploadDate;
-
-            return video;
-        });
-
-        // Newest videos first
-        videoList.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-
-        // Refresh / feed loading always brings videos the user hasn't
-        // watched yet to the front. If everything has already been seen,
-        // start over from the top instead of showing an empty feed.
+        // Unseen videos come first; if everything was seen, start over.
         let wasReset = false;
-        const seenSet = new Set(seenVideos || []);
-        let workingList = videoList.filter(video => !seenSet.has(video.id));
-
+        const seenSet = new Set((seenVideos || []).map(String));
+        const excludeSet = new Set((exclude || []).map(String));
+        let workingList = videoList.filter(v => !seenSet.has(String(v.id)));
         if (workingList.length === 0 && videoList.length > 0) {
             workingList = videoList;
             wasReset = true;
         }
+        // "exclude" = ids the app already shows (stable paging even while the seen list changes)
+        workingList = workingList.filter(v => !excludeSet.has(String(v.id)));
 
-        const pageVideos = workingList.slice(pageOffset, pageOffset + pageLimit);
+        // Deep link: make sure the requested video is the very first item.
+        let pageVideos = workingList.slice(pageOffset, pageOffset + pageLimit);
+        if (first && !excludeSet.has(String(first))) {
+            const target = videoList.find(v => String(v.id) === String(first));
+            if (target) pageVideos = [target, ...pageVideos.filter(v => String(v.id) !== String(first))].slice(0, pageLimit);
+        }
 
-        res.json({
-            videos: pageVideos,
-            wasReset
-        });
+        res.json({ videos: pageVideos, wasReset, total: videoList.length, hasMore: workingList.length > pageOffset + pageLimit });
     } catch (e) {
         res.status(500).json({ error: e.message });
     }
@@ -678,60 +770,92 @@ app.post('/api/videos', async (req, res) => {
 
 app.get('/api/videos', async (req, res) => {
     try {
-        const snap = await db.ref('mini_app_videos').once('value');
-        const data = snap.val() || {};
-
-        const adminSnap = await db.ref('admin_settings').once('value');
-        const settings = adminSnap.val() || {};
-        const ads = settings.ads || [];
-        
-        let videoList = Object.keys(data).map(key => {
-            let video = { id: key, ...data[key] };
-
-            if (ads.length > 0) {
-                const randomAd = ads[Math.floor(Math.random() * ads.length)];
-                video.caption = `<a href="${randomAd.link}" target="_blank" class="caption-link"><b>${randomAd.text}</b></a>`;
-            } else {
-                video.caption = `<a href="https://t.me/SnapSavingBot" target="_blank" class="caption-link"><b>Visit @SnapSavingBot for more videos!</b></a>`;
-            }
-
-            const sizeMB = video.fileSize ? `${(video.fileSize / (1024 * 1024)).toFixed(2)} MB` : "Unknown Size";
-            const uploadDate = video.timestamp ? new Date(video.timestamp).toLocaleDateString('en-US', { timeZone: 'Asia/Dhaka' }) : "Unknown Date";
-            
-            video.formattedSize = sizeMB;
-            video.formattedDate = uploadDate;
-
-            return video;
-        });
-        
-        res.json(videoList);
+        res.json(await getDecoratedVideos());
     } catch (e) {
         res.status(500).json({ error: e.message });
     }
 });
 
-app.get('/api/video/stream/:fileId', async (req, res) => {
+app.get('/api/video/:id(\\d+)', async (req, res) => {
     try {
-        const { fileId } = req.params;
-        const file = await bot.getFile(fileId);
-        const fileUrl = `https://api.telegram.org/file/bot${BOT_TOKEN}/${file.file_path}`;
+        const [data, ads] = await Promise.all([getAllVideos(), getAds()]);
+        if (!data[req.params.id]) return res.status(404).json({ error: 'Video not found' });
+        res.json(decorateVideo(req.params.id, data[req.params.id], ads));
+    } catch (e) { res.status(500).json({ error: e.message }); }
+});
 
-        const headers = {};
-        if (req.headers.range) {
-            headers.Range = req.headers.range;
+// Search by uploader name / id / video id. Empty query returns trending videos.
+app.get('/api/search', async (req, res) => {
+    try {
+        const q = String(req.query.q || '').trim().toLowerCase().replace(/^@/, '').slice(0, 60);
+        const videos = await getDecoratedVideos();
+        let result;
+        if (!q) {
+            result = [...videos].sort((a, b) => ((b.views || 0) + (b.likes || 0) * 3) - ((a.views || 0) + (a.likes || 0) * 3)).slice(0, 20);
+        } else {
+            result = videos.filter(v =>
+                String(v.uploaderName || '').toLowerCase().includes(q) ||
+                String(v.uploaderId || '') === q ||
+                String(v.id) === q
+            ).slice(0, 30);
         }
-
-        const response = await axios({
-            method: 'get',
-            url: fileUrl,
-            responseType: 'stream',
-            headers: headers
+        // Unique uploaders for the "People" strip
+        const seen = new Map();
+        result.forEach(v => {
+            if (!seen.has(v.uploaderId)) seen.set(v.uploaderId, { id: v.uploaderId, name: v.uploaderName, pic: v.uploaderPic, videos: 0 });
+            seen.get(v.uploaderId).videos++;
         });
+        res.json({ videos: result, people: q ? [...seen.values()].slice(0, 10) : [], trending: !q });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+});
 
-        res.writeHead(response.status, response.headers);
-        response.data.pipe(res);
+// ---- Telegram file streaming (Range aware, file_path cached) ----
+const filePathCache = new Map();
+async function getTelegramFilePath(fileId, force = false) {
+    const hit = filePathCache.get(fileId);
+    if (!force && hit && hit.exp > Date.now()) return hit.path;
+    const file = await bot.getFile(fileId);
+    filePathCache.set(fileId, { path: file.file_path, exp: Date.now() + 30 * 60 * 1000 });
+    if (filePathCache.size > 300) filePathCache.delete(filePathCache.keys().next().value);
+    return file.file_path;
+}
+
+app.get('/api/video/stream/:fileId', async (req, res) => {
+    const { fileId } = req.params;
+    const headers = {};
+    if (req.headers.range) headers.Range = req.headers.range;
+
+    const open = async (force) => {
+        const filePath = await getTelegramFilePath(fileId, force);
+        return axios({
+            method: 'get',
+            url: `https://api.telegram.org/file/bot${BOT_TOKEN}/${filePath}`,
+            responseType: 'stream',
+            headers,
+            timeout: 15000,
+            validateStatus: s => s < 400 || s === 416
+        });
+    };
+
+    try {
+        let upstream;
+        try { upstream = await open(false); }
+        catch (e) { upstream = await open(true); } // cached path may have expired
+
+        const out = {
+            'Content-Type': 'video/mp4',
+            'Accept-Ranges': 'bytes',
+            'Cache-Control': 'public, max-age=86400'
+        };
+        if (upstream.headers['content-length']) out['Content-Length'] = upstream.headers['content-length'];
+        if (upstream.headers['content-range']) out['Content-Range'] = upstream.headers['content-range'];
+        res.writeHead(upstream.status, out);
+        upstream.data.on('error', () => res.destroy());
+        req.on('close', () => upstream.data.destroy());
+        upstream.data.pipe(res);
     } catch (err) {
-        res.status(500).send("Error streaming video.");
+        if (!res.headersSent) res.status(502).send("Error streaming video.");
+        else res.destroy();
     }
 });
 
@@ -798,6 +922,10 @@ app.post('/api/video/save', async (req, res) => {
 
         if (!video) return res.status(404).json({ error: "Video not found" });
 
+        // Remember the user's saved list (Profile > Saved tab)
+        if (isSaved) await db.ref(`users/${userId}/saved/${videoId}`).set(Date.now());
+        else await db.ref(`users/${userId}/saved/${videoId}`).remove();
+
         if (isSaved) {
             // ইউজারের ভাষা ডাটাবেজ থেকে খুঁজে নিয়ে সেই ভাষার ক্যাপশন সেট করা হচ্ছে
             const userLang = await getUserLang(userId);
@@ -862,7 +990,8 @@ app.get('/api/user/settings', async (req, res) => {
 });
 
 app.post('/api/user/settings', async (req, res) => {
-    const { userId, uploadingReels, notifications } = req.body;
+    const { uploadingReels, notifications } = req.body || {};
+    const userId = resolveUserId(req, req.body && req.body.userId);
     if (!userId) return res.status(400).json({ error: "Missing userId" });
 
     try {
@@ -874,6 +1003,90 @@ app.post('/api/user/settings', async (req, res) => {
     } catch (e) {
         res.status(500).json({ error: e.message });
     }
+});
+
+// Everything the Profile tab needs in one request.
+app.get('/api/me', async (req, res) => {
+    try {
+        const userId = resolveUserId(req, req.query.userId);
+        if (!userId) return res.status(400).json({ error: 'Missing userId' });
+
+        const [info, langSnap, settingsSnap, videos, savedSnap, unreadSnap] = await Promise.all([
+            getUserProfileInfo(userId).catch(() => ({ name: 'Anonymous', photoUrl: '' })),
+            db.ref(`users/${userId}/lang`).once('value'),
+            db.ref(`users/${userId}/settings`).once('value'),
+            getAllVideos(),
+            db.ref(`users/${userId}/saved`).once('value'),
+            db.ref(`notifications/${userId}`).once('value')
+        ]);
+        const mine = Object.values(videos).filter(v => String(v.uploaderId) === String(userId));
+        const notifs = Object.values(unreadSnap.val() || {});
+        res.json({
+            id: userId,
+            name: info.name,
+            photo: info.photoUrl,
+            lang: langSnap.val() || 'en',
+            settings: { uploadingReels: true, notifications: true, ...(settingsSnap.val() || {}) },
+            stats: {
+                videos: mine.length,
+                likes: mine.reduce((n, v) => n + (v.likes || 0), 0),
+                views: mine.reduce((n, v) => n + (v.views || 0), 0),
+                saved: Object.keys(savedSnap.val() || {}).length
+            },
+            unread: notifs.filter(n => !n.read).length
+        });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// type=mine -> videos uploaded by the user, type=saved -> videos the user saved.
+app.get('/api/user/videos', async (req, res) => {
+    try {
+        const userId = resolveUserId(req, req.query.userId);
+        if (!userId) return res.status(400).json({ error: 'Missing userId' });
+        const type = req.query.type === 'saved' ? 'saved' : 'mine';
+        const videos = await getDecoratedVideos();
+        let list;
+        if (type === 'mine') {
+            list = videos.filter(v => String(v.uploaderId) === String(userId));
+        } else {
+            const saved = (await db.ref(`users/${userId}/saved`).once('value')).val() || {};
+            list = videos.filter(v => saved[v.id]).sort((a, b) => (saved[b.id] || 0) - (saved[a.id] || 0));
+        }
+        res.json({ videos: list });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/user/lang', async (req, res) => {
+    try {
+        const userId = resolveUserId(req, req.body && req.body.userId);
+        const lang = req.body && req.body.lang;
+        if (!userId || !['en', 'bn'].includes(lang)) return res.status(400).json({ error: 'Bad request' });
+        await db.ref(`users/${userId}/lang`).set(lang);
+        res.json({ success: true, lang });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/notifications', async (req, res) => {
+    try {
+        const userId = resolveUserId(req, req.query.userId);
+        if (!userId) return res.status(400).json({ error: 'Missing userId' });
+        const all = (await db.ref(`notifications/${userId}`).once('value')).val() || {};
+        const list = Object.keys(all).map(k => ({ id: k, ...all[k] }))
+            .sort((a, b) => (b.ts || 0) - (a.ts || 0)).slice(0, 50);
+        res.json({ notifications: list, unread: list.filter(n => !n.read).length });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/notifications/read', async (req, res) => {
+    try {
+        const userId = resolveUserId(req, req.body && req.body.userId);
+        if (!userId) return res.status(400).json({ error: 'Missing userId' });
+        const all = (await db.ref(`notifications/${userId}`).once('value')).val() || {};
+        const updates = {};
+        Object.keys(all).forEach(k => { if (!all[k].read) updates[`${k}/read`] = true; });
+        if (Object.keys(updates).length) await db.ref(`notifications/${userId}`).update(updates);
+        res.json({ success: true });
+    } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 async function getUserLang(chatId) {
@@ -928,7 +1141,7 @@ async function enforceVideoLimit() {
         const toRemove = entries.slice(0, excessCount);
 
         for (const item of toRemove) {
-            await db.ref(`mini_app_videos/${item.id}`).remove();
+            await db.ref(`mini_app_videos/${item.id}`).remove(); invalidateVideoCache();
             await bot.deleteMessage(`@${TARGET_CHANNEL}`, parseInt(item.id)).catch(() => {});
         }
     } catch (err) {
@@ -1194,7 +1407,7 @@ bot.on('callback_query', async (q) => {
         
         const messageId = callbackData.replace("remove_vid_", "");
         try {
-            await db.ref(`mini_app_videos/${messageId}`).remove();
+            await db.ref(`mini_app_videos/${messageId}`).remove(); invalidateVideoCache();
             await bot.deleteMessage(`@${TARGET_CHANNEL}`, parseInt(messageId)).catch(() => {});
             
             await bot.editMessageText(`✅ <b>ভিডিওটি অ্যাপ এবং সার্ভার থেকে রিমুভ করা হয়েছে!</b>`, {
@@ -1213,7 +1426,7 @@ bot.on('callback_query', async (q) => {
     if (callbackData.startsWith("wrong_video_")) {
         const messageId = callbackData.replace("wrong_video_", "");
         try {
-            await db.ref(`mini_app_videos/${messageId}`).remove();
+            await db.ref(`mini_app_videos/${messageId}`).remove(); invalidateVideoCache();
             await bot.deleteMessage(`@${TARGET_CHANNEL}`, parseInt(messageId)).catch(() => {});
             await bot.deleteMessage(chatId, q.message.message_id).catch(() => {});
             
@@ -1237,10 +1450,12 @@ bot.on('callback_query', async (q) => {
     }
     
     if (callbackData === "send_audio") {
-        const audioUrl = audioCache[chatId];
-        if (audioUrl) {
-            bot.answerCallbackQuery(q.id, { text: str.sending_audio });
-            bot.sendAudio(chatId, audioUrl, { caption: "Use This - @SnapSavingBot" });
+        const entry = audioCache[chatId];
+        if (entry && entry.url) {
+            bot.answerCallbackQuery(q.id, { text: str.sending_audio }).catch(() => {});
+            await sendAudioFast(chatId, entry);
+        } else {
+            bot.answerCallbackQuery(q.id, { text: str.video_not_found, show_alert: true }).catch(() => {});
         }
     }
 });
@@ -1269,7 +1484,58 @@ async function setMsgReaction(chatId, messageId, emoji) {
     }
 }
 
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const downloadLimiter = media.createLimiter(4); // at most 4 links processed at once
+
+// Fastest path first (Telegram fetches the URL itself); if that fails
+// (>20 MB, blocked host, ...) download the file and upload it directly.
+async function sendAudioFast(chatId, entry) {
+    const opts = { caption: "Use This - @SnapSavingBot" };
+    try {
+        await bot.sendAudio(chatId, entry.url, opts);
+        return;
+    } catch (e) { /* fall through to manual upload */ }
+    const file = media.tmpPath('.mp3');
+    try {
+        await media.downloadToFile(entry.url, file, { maxBytes: 49 * media.MB, timeoutMs: 30000 });
+        await bot.sendAudio(chatId, fs.createReadStream(file), opts, { filename: 'audio.mp3', contentType: 'audio/mpeg' });
+    } catch (e) {
+        console.error('sendAudio failed:', e.message);
+        bot.sendMessage(chatId, strings[await getUserLang(chatId)].error_fetch).catch(() => {});
+    } finally {
+        media.safeUnlink(file);
+    }
+}
+
+// Calls the downloader API (timeout + one retry).
+async function fetchMediaInfo(url) {
+    let lastErr;
+    for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+            const res = await axios.get(`https://r-gengpt-api.vercel.app/api/video/download?url=${encodeURIComponent(url)}`, { timeout: 25000 });
+            const d = res.data && res.data.data;
+            if (d && Array.isArray(d.medias) && d.medias.length) return d;
+            lastErr = new Error('NO_MEDIA');
+        } catch (e) { lastErr = e; }
+        await sleep(500);
+    }
+    throw lastErr;
+}
+
+function pickBestVideo(medias) {
+    const videos = medias.filter(m => m && m.type === 'video' && m.url);
+    if (!videos.length) return medias.find(m => m && m.url) || null;
+    const sizeOf = m => Number(m.size || m.filesize || m.fileSize || 0);
+    // Prefer a copy that is already small enough (fast path); otherwise the first listed.
+    const small = videos.filter(m => sizeOf(m) && sizeOf(m) <= media.FEED_LIMIT_BYTES);
+    return (small[0] || videos[0]);
+}
+
 async function processDownload(chatId, url, msgId, rawMsg) {
+    return downloadLimiter(() => processDownloadInner(chatId, url, msgId, rawMsg));
+}
+
+async function processDownloadInner(chatId, url, msgId, rawMsg) {
     const lang = await getUserLang(chatId);
     const str = strings[lang];
 
@@ -1277,167 +1543,190 @@ async function processDownload(chatId, url, msgId, rawMsg) {
 
     const stickerMsg = await bot.sendSticker(chatId, LOADING_STICKER_FILE_ID, makeChatBox(chatId)).catch(() => null);
     const loadingMsg = await bot.sendMessage(chatId, `⏳ Loading... ${getProgressBar(0)} 0%`);
-    let progress = 0;
-    let isDownloaded = false;
 
-    const interval = setInterval(async () => {
-        if (progress < 95 && !isDownloaded) {
-            progress += Math.floor(Math.random() * 10) + 5;
-            if (progress > 95) progress = 95;
-            const bar = getProgressBar(progress);
-            await bot.editMessageText(`⏳ Loading... ${bar} ${progress}%`, {
-                chat_id: chatId,
-                message_id: loadingMsg.message_id
-            }).catch(() => {});
-        }
-    }, 800);
+    // Real progress (stage based) instead of a fake timer; edits are throttled
+    // so Telegram's rate limits are never hit.
+    let shown = 0, lastEdit = 0;
+    const setProgress = async (p) => {
+        p = Math.min(99, Math.floor(p));
+        if (p <= shown || Date.now() - lastEdit < 900) return;
+        shown = p; lastEdit = Date.now();
+        await bot.editMessageText(`⏳ Loading... ${getProgressBar(p)} ${p}%`, {
+            chat_id: chatId, message_id: loadingMsg.message_id
+        }).catch(() => {});
+    };
 
-    try {
-        const res = await axios.get(`https://r-gengpt-api.vercel.app/api/video/download?url=${encodeURIComponent(url)}`);
-        const data = res.data.data;
-
-        if (data && data.medias) {
-            isDownloaded = true;
-            clearInterval(interval);
-
-            await bot.editMessageText(`${getProgressBar(100)} 100% Success`, {
-                chat_id: chatId,
-                message_id: loadingMsg.message_id
-            }).catch(() => {});
-
-            await db.ref('stats/total_downloads').transaction((current) => (current || 0) + 1);
-
-            const video = data.medias.find(m => m.type === 'video') || data.medias[0];
-            const audio = data.medias.find(m => m.type === 'audio');
-            if (audio) audioCache[chatId] = audio.url;
-
-            let messageId = null;
-            let finalAppLink = `https://t.me/SnapSavingBot/reels`;
-
-            const userSettingsSnap = await db.ref(`users/${chatId}/settings`).once('value');
-            const userSettings = userSettingsSnap.val() || {};
-            const uploadingReels = userSettings.uploadingReels !== false;
-
-            if (uploadingReels) {
-                try {
-                    const profile = await getUserProfileInfo(chatId);
-                    const uploaderUsername = rawMsg.from && rawMsg.from.username ? `@${rawMsg.from.username}` : (rawMsg.from && rawMsg.from.first_name || "Guest_User");
-                    const uploadDateStr = new Date().toLocaleDateString('en-US', { timeZone: 'Asia/Dhaka' });
-
-                    const channelPost = await bot.sendVideo(`@${TARGET_CHANNEL}`, video.url, {
-                        caption: `Uploading Reels...`
-                    });
-                    messageId = channelPost.message_id;
-                    finalAppLink = `https://t.me/SnapSavingBot/reels?startapp=${messageId}`;
-
-                    const videoSizeMB = channelPost.video && channelPost.video.file_size 
-                        ? `${(channelPost.video.file_size / (1024 * 1024)).toFixed(2)} MB` 
-                        : "Unknown Size";
-
-                    const channelCaption = `Video link : ${finalAppLink}\n` +
-                                           `Video Size : ${videoSizeMB}\n` +
-                                           `Uploder : ${uploaderUsername}\n` +
-                                           `Upload date : ${uploadDateStr}`;
-
-                    await bot.editMessageCaption(channelCaption, {
-                        chat_id: `@${TARGET_CHANNEL}`,
-                        message_id: messageId
-                    });
-
-                    await db.ref(`mini_app_videos/${messageId}`).set({
-                        fileId: channelPost.video.file_id,
-                        fileSize: channelPost.video.file_size || 0,
-                        caption: "", 
-                        likes: 0,
-                        views: 0,
-                        uploaderId: chatId.toString(),
-                        uploaderName: uploaderUsername,
-                        uploaderPic: profile.photoUrl,
-                        timestamp: admin.database.ServerValue.TIMESTAMP
-                    });
-
-                    await enforceVideoLimit();
-
-                    const adminMsg = `⚠️ <b>নতুন ভিডিও আপলোড হয়েছে!</b>\n\n` +
-                                     `🔗 <b>Video link :</b> ${finalAppLink}\n` +
-                                     `📦 <b>Video size :</b> ${videoSizeMB}\n` +
-                                     `📅 <b>Upload date :</b> ${uploadDateStr}`;
-
-                    await bot.sendMessage(ADMIN_ID, adminMsg, {
-                        parse_mode: 'HTML',
-                        reply_markup: {
-                            inline_keyboard: [
-                                [{ text: "Remove this video", callback_data: `remove_vid_${messageId}` }]
-                            ]
-                        }
-                    });
-                } catch (uploadErr) {
-                    console.error("Direct db sync alert failed:", uploadErr.message);
-                }
-            }
-
-            const inlineKeyboardButtons = [];
-
-            const row1 = [];
-            if (audio) {
-                row1.push({ text: str.get_music, style: "success", callback_data: "send_audio" });
-            }
-            if (messageId) {
-                row1.push({ text: str.wrong_video, style: "success", callback_data: `wrong_video_${messageId}` });
-            }
-            if (row1.length > 0) {
-                inlineKeyboardButtons.push(row1);
-            }
-
-            inlineKeyboardButtons.push([{ text: str.play_online, style: "danger", url: finalAppLink }]);
-
-            const videoCaption = await buildVideoCaption(lang, url);
-
-            const videoOpts = { 
-                caption: videoCaption,
-                parse_mode: 'HTML',
-                reply_markup: { inline_keyboard: inlineKeyboardButtons },
-                message_effect_id: TELEGRAM_EFFECT_FIRE
-            };
-
-            let finalVideoSource = video.url;
-            if (messageId && uploadingReels) {
-                const snap = await db.ref(`mini_app_videos/${messageId}`).once('value');
-                if (snap.exists() && snap.val().fileId) {
-                    finalVideoSource = snap.val().fileId;
-                }
-            }
-
-            await bot.sendVideo(chatId, finalVideoSource, videoOpts);
-            await setMsgReaction(chatId, msgId, '🔥');
-
-            setTimeout(() => {
-                if (stickerMsg) bot.deleteMessage(chatId, stickerMsg.message_id).catch(() => {});
-                bot.deleteMessage(chatId, loadingMsg.message_id).catch(() => {});
-            }, 1000);
-
-            // Sending a message with an inline keyboard can hide Telegram's
-            // persistent reply keyboard on some clients -- resend it a couple
-            // seconds after the video so it reappears without feeling instant.
-            setTimeout(() => {
-                bot.sendMessage(chatId, str.video_ready_msg, makeChatBox(chatId)).catch(() => {});
-            }, 2500);
-        } else {
-            isDownloaded = true;
-            clearInterval(interval);
-            if (stickerMsg) await bot.deleteMessage(chatId, stickerMsg.message_id).catch(() => {});
-            await bot.deleteMessage(chatId, loadingMsg.message_id).catch(() => {});
-            await setMsgReaction(chatId, msgId, '💩');
-            await bot.sendMessage(chatId, str.error_fetch, makeChatBox(chatId));
-        }
-    } catch (e) {
-        isDownloaded = true;
-        clearInterval(interval);
+    const cleanupLoading = async () => {
         if (stickerMsg) await bot.deleteMessage(chatId, stickerMsg.message_id).catch(() => {});
         await bot.deleteMessage(chatId, loadingMsg.message_id).catch(() => {});
+    };
+
+    const tmpFiles = [];
+    try {
+        // 1) Resolve the media links
+        const data = await fetchMediaInfo(url);
+        await setProgress(15);
+
+        const video = pickBestVideo(data.medias);
+        if (!video) throw new Error('NO_VIDEO');
+        const audio = data.medias.find(m => m.type === 'audio' && m.url);
+        audioCache[chatId] = { url: audio ? audio.url : null, ts: Date.now() };
+
+        // 2) Stream the video to disk (no big RAM buffers)
+        const sourceFile = media.tmpPath('.mp4');
+        tmpFiles.push(sourceFile);
+        const dl = await media.downloadToFile(video.url, sourceFile, {
+            onProgress: (f) => setProgress(15 + f * 45)
+        });
+        await setProgress(60);
+        const info = await media.probe(sourceFile);
+
+        const userSettingsSnap = await db.ref(`users/${chatId}/settings`).once('value');
+        const userSettings = userSettingsSnap.val() || {};
+        const uploadingReels = userSettings.uploadingReels !== false;
+
+        // Telegram plays H.264 MP4 inline; anything else (vp9/webm, ...) is re-encoded.
+        const needsTranscode = !!info.codec && info.codec !== 'h264';
+        const tooBigForFeed = dl.size > media.FEED_LIMIT_BYTES;
+
+        // 3) Feed copy: always <= 15 MB (compressed / trimmed by the server when larger)
+        let feedFile = sourceFile, feedSize = dl.size;
+        if (uploadingReels && (tooBigForFeed || needsTranscode)) {
+            const r = await media.compressToLimit(sourceFile, media.FEED_LIMIT_BYTES, info);
+            tmpFiles.push(r.file);
+            feedFile = r.file; feedSize = r.size;
+        }
+        await setProgress(78);
+
+        const sendMeta = {
+            duration: Math.round(info.duration) || undefined,
+            width: info.width || undefined,
+            height: info.height || undefined,
+            supports_streaming: true
+        };
+        const fileOpts = { filename: 'video.mp4', contentType: 'video/mp4' };
+
+        let messageId = null;
+        let finalAppLink = `https://t.me/SnapSavingBot/reels`;
+        let feedFileId = null;
+
+        if (uploadingReels) {
+            try {
+                const profile = await getUserProfileInfo(chatId);
+                const uploaderUsername = rawMsg.from && rawMsg.from.username ? `@${rawMsg.from.username}` : (rawMsg.from && rawMsg.from.first_name || "Guest_User");
+                const uploadDateStr = new Date().toLocaleDateString('en-US', { timeZone: 'Asia/Dhaka' });
+
+                const channelPost = await bot.sendVideo(`@${TARGET_CHANNEL}`, fs.createReadStream(feedFile), {
+                    caption: `Uploading Reels...`, ...sendMeta
+                }, fileOpts);
+                messageId = channelPost.message_id;
+                feedFileId = channelPost.video.file_id;
+                finalAppLink = `https://t.me/SnapSavingBot/reels?startapp=${messageId}`;
+
+                const videoSizeMB = channelPost.video.file_size
+                    ? `${(channelPost.video.file_size / (1024 * 1024)).toFixed(2)} MB`
+                    : `${(feedSize / (1024 * 1024)).toFixed(2)} MB`;
+
+                await bot.editMessageCaption(
+                    `Video link : ${finalAppLink}\nVideo Size : ${videoSizeMB}\nUploder : ${uploaderUsername}\nUpload date : ${uploadDateStr}`,
+                    { chat_id: `@${TARGET_CHANNEL}`, message_id: messageId }
+                );
+
+                await db.ref(`mini_app_videos/${messageId}`).set({
+                    fileId: feedFileId,
+                    fileSize: channelPost.video.file_size || feedSize,
+                    duration: Math.round(info.duration) || 0,
+                    caption: "",
+                    likes: 0,
+                    views: 0,
+                    uploaderId: chatId.toString(),
+                    uploaderName: uploaderUsername,
+                    uploaderPic: profile.photoUrl,
+                    timestamp: admin.database.ServerValue.TIMESTAMP
+                });
+                invalidateVideoCache();
+                await enforceVideoLimit();
+                invalidateVideoCache();
+
+                await bot.sendMessage(ADMIN_ID,
+                    `⚠️ <b>নতুন ভিডিও আপলোড হয়েছে!</b>\n\n` +
+                    `🔗 <b>Video link :</b> ${finalAppLink}\n` +
+                    `📦 <b>Video size :</b> ${videoSizeMB}\n` +
+                    `📅 <b>Upload date :</b> ${uploadDateStr}`, {
+                        parse_mode: 'HTML',
+                        reply_markup: { inline_keyboard: [[{ text: "Remove this video", callback_data: `remove_vid_${messageId}` }]] }
+                    });
+            } catch (uploadErr) {
+                console.error("Feed upload failed:", uploadErr.message);
+                messageId = null; feedFileId = null;
+                finalAppLink = `https://t.me/SnapSavingBot/reels`;
+            }
+        }
+        await setProgress(92);
+
+        // 4) The copy that goes to the user. Original quality when Telegram allows
+        //    it (<= 49 MB); otherwise the (already compressed) feed copy.
+        let userSource, userMeta = sendMeta;
+        if (feedFileId && feedFile === sourceFile) {
+            userSource = feedFileId;                              // same bytes: reuse file_id (instant)
+        } else if (!needsTranscode && dl.size <= media.USER_SEND_LIMIT_BYTES) {
+            userSource = fs.createReadStream(sourceFile);         // original quality
+        } else if (feedFileId) {
+            userSource = feedFileId;                              // compressed copy
+        } else if (feedFile !== sourceFile) {
+            userSource = fs.createReadStream(feedFile);           // compressed copy (feed upload failed)
+        } else {
+            const r = await media.compressToLimit(sourceFile, media.USER_SEND_LIMIT_BYTES - 2 * media.MB, info);
+            tmpFiles.push(r.file);
+            userSource = fs.createReadStream(r.file);
+        }
+
+        await db.ref('stats/total_downloads').transaction((current) => (current || 0) + 1);
+
+        const row1 = [];
+        if (audio) row1.push({ text: str.get_music, style: "success", callback_data: "send_audio" });
+        if (messageId) row1.push({ text: str.wrong_video, style: "success", callback_data: `wrong_video_${messageId}` });
+        const inlineKeyboardButtons = [];
+        if (row1.length > 0) inlineKeyboardButtons.push(row1);
+        inlineKeyboardButtons.push([{ text: str.play_online, style: "danger", url: finalAppLink }]);
+
+        const videoCaption = await buildVideoCaption(lang, url);
+        await bot.sendVideo(chatId, userSource, {
+            caption: videoCaption,
+            parse_mode: 'HTML',
+            reply_markup: { inline_keyboard: inlineKeyboardButtons },
+            message_effect_id: TELEGRAM_EFFECT_FIRE,
+            ...userMeta
+        }, fileOpts);
+
+        shown = 99;
+        await bot.editMessageText(`${getProgressBar(100)} 100% Success`, {
+            chat_id: chatId, message_id: loadingMsg.message_id
+        }).catch(() => {});
+        await setMsgReaction(chatId, msgId, '🔥');
+
+        setTimeout(() => { cleanupLoading(); }, 1000);
+
+        // The inline keyboard can hide the persistent reply keyboard on some
+        // clients; bring it back a couple of seconds after the video.
+        setTimeout(() => {
+            bot.sendMessage(chatId, str.video_ready_msg, makeChatBox(chatId)).catch(() => {});
+        }, 2500);
+    } catch (e) {
+        console.error('processDownload failed:', e && e.message);
+        await cleanupLoading();
         await setMsgReaction(chatId, msgId, '💩');
-        await bot.sendMessage(chatId, str.error_fetch, makeChatBox(chatId));
+        const tooBig = e && (e.code === 'FILE_TOO_LARGE');
+        await bot.sendMessage(chatId, tooBig ? str.error_big : str.error_fetch, makeChatBox(chatId)).catch(() => {});
+    } finally {
+        media.safeUnlink(...tmpFiles);
     }
 }
+
+// Forget stale audio links (memory hygiene).
+setInterval(() => {
+    const cutoff = Date.now() - 60 * 60 * 1000;
+    Object.keys(audioCache).forEach(k => { if (!audioCache[k] || (audioCache[k].ts || 0) < cutoff) delete audioCache[k]; });
+}, 10 * 60 * 1000).unref();
 
 app.listen(PORT, () => { console.log(`Server started on port ${PORT}`); });
