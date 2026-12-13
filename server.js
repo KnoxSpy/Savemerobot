@@ -24,6 +24,12 @@ app.disable('x-powered-by');
 if (compression) app.use(compression());
 app.use(cors());
 app.use(bodyParser.json({ limit: '1mb' }));
+app.use('/api', (req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    next();
+});
 
 const PORT = process.env.PORT || 3000;
 const BOT_TOKEN = process.env.BOT_TOKEN;
@@ -396,18 +402,38 @@ app.get('/api/admin/health', async (req, res) => {
     res.json(health);
 });
 app.get('/admin', (req, res) => { res.sendFile(path.join(__dirname, 'indexadmin.html')); });
-// Mini App: split into public/reels.html + /static/css + /static/js (cached, gzip).
+// Mini App assets must revalidate so Telegram WebView gets deploy updates.
 const PUBLIC_DIR = path.join(__dirname, 'public');
+const HAS_PUBLIC_BUILD = fs.existsSync(PUBLIC_DIR);
+const CSS_DIR = HAS_PUBLIC_BUILD ? path.join(PUBLIC_DIR, 'css') : __dirname;
+const JS_DIR = HAS_PUBLIC_BUILD ? path.join(PUBLIC_DIR, 'js') : __dirname;
+
+app.use('/static/css', express.static(CSS_DIR, {
+    maxAge: 0,
+    etag: true,
+    setHeaders: (res) => res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate')
+}));
+app.use('/static/js', express.static(JS_DIR, {
+    maxAge: 0,
+    etag: true,
+    setHeaders: (res) => res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate')
+}));
 app.use('/static', express.static(PUBLIC_DIR, {
-    maxAge: '1h',
+    maxAge: 0,
     etag: true,
     setHeaders: (res, filePath) => {
-        if (/\.(woff2?|png|jpg|svg|webp)$/i.test(filePath)) res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
+        if (/\.woff2?$|\.png$|\.jpe?g$|\.svg$|\.webp$/i.test(filePath)) {
+            res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
+        } else {
+            res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+        }
     }
 }));
-app.get('/reels', (req, res) => {
-    res.setHeader('Cache-Control', 'no-cache');
-    res.sendFile(path.join(PUBLIC_DIR, 'reels.html'));
+app.get(['/reels', '/reels.html'], (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    res.sendFile(HAS_PUBLIC_BUILD ? path.join(PUBLIC_DIR, 'reels.html') : path.join(__dirname, 'reels.html'));
 });
 
 app.get('/api/admin/data', async (req, res) => {
