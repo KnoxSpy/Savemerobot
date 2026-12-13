@@ -13,6 +13,7 @@ async function request(method, url, body, { timeout = 12000, retry = 1 } = {}) {
     try {
       const res = await fetch(url, {
         method,
+        cache: 'no-store',
         headers: { 'Content-Type': 'application/json', 'x-tg-init-data': initDataRaw() },
         body: body ? JSON.stringify(body) : undefined,
         signal: ctrl.signal,

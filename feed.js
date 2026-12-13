@@ -412,6 +412,12 @@ export async function init() {
   on('video:update', refreshReelUI);
   on('prefs:changed', () => { const v = videoEl(active); if (v) { v.loop = !state.prefs.autoNext; v.muted = !state.prefs.sound || soundBlocked; } applySoundIcon(); });
   document.addEventListener('visibilitychange', () => { if (document.hidden) pauseAll(); else if (running) playActive(); });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && running) load({ silent: true });
+  });
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted && running) load({ silent: true });
+  });
   const ok = await load({ first: startParam() || undefined });
   return ok;
 }
