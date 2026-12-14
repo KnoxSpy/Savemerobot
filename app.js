@@ -1,11 +1,10 @@
 // App entry: boot Telegram, tabs, lazy page modules.
 import { state, on } from './state.js';
-import { tg, initTelegram, applyTheme, setChrome, resolveUser } from './tg.js';
+import { tg, initTelegram, applyTheme, setChrome, resolveUser, haptic } from './tg.js';
 import { t, setLang, applyI18n, initialLang } from './i18n.js';
 import { $, $$ } from './utils.js';
 import { setBackFallback, refreshBack } from './ui.js';
 import { setBadge } from './badge.js';
-import { haptic } from './tg.js';
 import * as api from './api.js';
 import * as feed from './feed.js';
 import { initSheets } from './sheets.js';
@@ -51,6 +50,13 @@ function applyAll() {
   Object.values(mods).forEach(m => m.applyLang && m.applyLang());
 }
 
+function requestClose() {
+  haptic('warning');
+  const dialog = $('#exitDialog');
+  dialog.hidden = false;
+  $('#exitContinue').focus();
+}
+
 /* ---------------------------------------------------------------- boot */
 function hideSplash() { $('#splash').classList.add('hide'); }
 
@@ -72,7 +78,19 @@ async function boot() {
   initSheets();
 
   $$('.tab').forEach(b => b.addEventListener('click', () => switchTab(b.dataset.tab)));
-  setBackFallback({ active: () => state.tab !== 'reels', run: () => switchTab('reels') });
+  setBackFallback({ active: () => true, run: () => state.tab === 'reels' ? requestClose() : switchTab('reels') });
+  $('#exitContinue').addEventListener('click', () => { $('#exitDialog').hidden = true; haptic('light'); });
+  $('#exitClose').addEventListener('click', () => {
+    $('#exitDialog').hidden = true;
+    if (tg && tg.close) tg.close();
+    else window.close();
+  });
+  $('#exitDialog').addEventListener('click', e => {
+    if (e.target === $('#exitDialog')) $('#exitContinue').click();
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !$('#exitDialog').hidden) $('#exitContinue').click();
+  });
 
   // Start loading videos immediately; user data loads in parallel.
   const splashTimer = setTimeout(hideSplash, 3500);

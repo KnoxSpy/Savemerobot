@@ -9,7 +9,6 @@ export function initTelegram() {
   tg.expand();
   safe(() => tg.requestFullscreen && tg.requestFullscreen());       // fullscreen (Bot API 8.0+)
   safe(() => tg.disableVerticalSwipes && tg.disableVerticalSwipes()); // swiping the feed must not minimise the app
-  safe(() => tg.enableClosingConfirmation && tg.enableClosingConfirmation()); // ask before closing
   applyInsets();
   ['safeAreaChanged', 'contentSafeAreaChanged', 'fullscreenChanged', 'viewportChanged']
     .forEach(ev => safe(() => tg.onEvent(ev, applyInsets)));
@@ -86,12 +85,13 @@ export function confirmDialog(message) {
   });
 }
 
-const backHandlers = [];
+let currentBackHandler = null;
 export function setBack(handler) {
   if (!tg || !tg.BackButton) return;
   safe(() => {
-    tg.BackButton.offClick(backHandlers.pop());
-    if (handler) { backHandlers.push(handler); tg.BackButton.onClick(handler); tg.BackButton.show(); }
+    if (currentBackHandler) tg.BackButton.offClick(currentBackHandler);
+    currentBackHandler = handler || null;
+    if (currentBackHandler) { tg.BackButton.onClick(currentBackHandler); tg.BackButton.show(); }
     else tg.BackButton.hide();
   });
 }

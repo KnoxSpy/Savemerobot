@@ -57,7 +57,7 @@ const TELEGRAM_EFFECT_FIRE = '5104841245755180586';
 // strings অবজেক্টে সেভ ক্যাপশনের নতুন ট্রান্সলেশন যুক্ত করা হয়েছে
 const strings = {
     en: {
-        welcome: "Welcome to SnapSaving! Send me any social media video link to download.",
+        welcome: "Hey! 👋 Send me a link from TikTok, Instagram, YouTube, or another supported platform and I’ll bring the video right here.",
         must_join: "⚠️ You must join our channels to use this bot!",
         verify: "Verify Join",
         not_joined: "❌ You haven't joined all channels yet!",
@@ -76,7 +76,7 @@ const strings = {
         upload_on: "Reels Upload: ON",
         upload_off: "Reels Upload: OFF",
         change_lang: "Language: English",
-        watch_btn: "Watch Video",
+        watch_btn: "Watch video",
         
         // Added Buttons
         play_online: "Play this Video Online",
@@ -86,7 +86,7 @@ const strings = {
         check_video: "Check Video 🎬",
 
         // Settings / "Menu" inline keyboard (from /settings)
-        menu_open_app: "Open Tiktok",
+        menu_open_app: "Open Reels",
         menu_language: "Language",
         menu_auto_upload: "Auto Upload",
         auto_upload_on_toast: "🛰️ Auto Upload is now ON",
@@ -110,7 +110,7 @@ const strings = {
         notif_total_likes: "Total Likes"
     },
     bn: {
-        welcome: "SnapSaving-এ স্বাগতম! ভিডিও ডাউনলোড করতে যেকোনো লিংক পাঠান।",
+        welcome: "স্বাগতম! 👋 TikTok, Instagram, YouTube বা অন্য কোনো সমর্থিত প্ল্যাটফর্মের ভিডিও লিংক পাঠান—আমি ভিডিওটি এখানেই এনে দেব।",
         must_join: "⚠️ আমাদের চ্যানেলে জয়েন করতে হবে এই বটটি ব্যবহার করতে!",
         verify: "ভেরিফাই করুন",
         not_joined: "❌ আপনি এখনো সব চ্যানেলে জয়েন করেননি!",
@@ -129,7 +129,7 @@ const strings = {
         upload_on: "রিল আপলোড: চালু",
         upload_off: "রিল আপলোড: বন্ধ",
         change_lang: "ভাষা: বাংলা",
-        watch_btn: "Watch Video",
+        watch_btn: "ভিডিও দেখুন",
         
         // Added Buttons
         play_online: "Play this Video Online",
@@ -139,7 +139,7 @@ const strings = {
         check_video: "Check Video 🎬",
 
         // Settings / "Menu" inline keyboard (from /settings)
-        menu_open_app: "Open Tiktok",
+        menu_open_app: "রিলস দেখুন",
         menu_language: "ভাষা",
         menu_auto_upload: "অটো আপলোড",
         auto_upload_on_toast: "🛰️ অটো আপলোড চালু হয়েছে",
@@ -185,13 +185,13 @@ const audioCache = {};
 // Per-user reply keyboard. The user's id is added to the Mini App link so
 // the app can identify the user even when Telegram does not pass initData
 // for keyboard-button launches.
-function makeChatBox(chatId) {
+function makeChatBox(chatId, lang = 'en') {
     return {
         reply_markup: {
-            keyboard: [[{ text: "Watch Reels", style: "success", web_app: { url: `https://${DOMAIN_NAME}/reels?uid=${encodeURIComponent(chatId)}` } }]],
+            keyboard: [[{ text: lang === 'bn' ? "রিলস দেখুন" : "Watch Reels", style: "success", web_app: { url: `https://${DOMAIN_NAME}/reels?uid=${encodeURIComponent(chatId)}` } }]],
             resize_keyboard: true,
             is_persistent: true,
-            input_field_placeholder: "Send links to download"
+            input_field_placeholder: lang === 'bn' ? "ডাউনলোড করতে ভিডিওর লিংক পাঠান" : "Send a video link to download"
         }
     };
 }
@@ -1267,7 +1267,7 @@ bot.on('message', async (msg) => {
         const newLang = currentLang === 'bn' ? 'en' : 'bn';
         await db.ref(`users/${chatId}/lang`).set(newLang);
         const str = strings[newLang];
-        return bot.sendMessage(chatId, str.lang_switched, makeChatBox(chatId));
+        return bot.sendMessage(chatId, str.lang_switched, makeChatBox(chatId, newLang));
     }
 
     if (text === '/start') {
@@ -1289,10 +1289,10 @@ bot.on('message', async (msg) => {
             }
 
             const helperText = lang === 'bn'
-                ? "আপনি যেই ভিডিও টি ডাওনলোড করতে চান শুধু ভিডিওর লিংক দিন!"
-                : "Just send the link of the video you want to download!";
+                ? "ভিডিও ডাউনলোড করতে লিংকটি এখানে পাঠান। রিলস দেখতে নিচের বাটনে চাপ দিন।"
+                : "Send a video link here to download it. Tap the button below whenever you want to browse Reels.";
             
-            await bot.sendMessage(chatId, helperText, makeChatBox(chatId));
+            await bot.sendMessage(chatId, helperText, makeChatBox(chatId, lang));
 
         } catch (e) { console.error("Start command processing error:", e); }
     }
@@ -1388,7 +1388,7 @@ bot.on('callback_query', async (q) => {
         }
 
         await bot.answerCallbackQuery(q.id, { text: updatedStr.lang_switched });
-        await bot.sendMessage(chatId, updatedStr.lang_switched, makeChatBox(chatId));
+        await bot.sendMessage(chatId, updatedStr.lang_switched, makeChatBox(chatId, newLang));
         return;
     }
 
@@ -1456,7 +1456,7 @@ bot.on('callback_query', async (q) => {
             await bot.deleteMessage(`@${TARGET_CHANNEL}`, parseInt(messageId)).catch(() => {});
             await bot.deleteMessage(chatId, q.message.message_id).catch(() => {});
             
-            await bot.sendMessage(chatId, str.wrong_video_deleted, makeChatBox(chatId));
+            await bot.sendMessage(chatId, str.wrong_video_deleted, makeChatBox(chatId, lang));
             await bot.answerCallbackQuery(q.id, { text: "Removed successfully!" });
         } catch (err) {
             await bot.answerCallbackQuery(q.id, { text: "Error deleting video.", show_alert: true });
@@ -1567,7 +1567,7 @@ async function processDownloadInner(chatId, url, msgId, rawMsg) {
 
     await setMsgReaction(chatId, msgId, '👀');
 
-    const stickerMsg = await bot.sendSticker(chatId, LOADING_STICKER_FILE_ID, makeChatBox(chatId)).catch(() => null);
+    const stickerMsg = await bot.sendSticker(chatId, LOADING_STICKER_FILE_ID, makeChatBox(chatId, lang)).catch(() => null);
     const loadingMsg = await bot.sendMessage(chatId, `⏳ Loading... ${getProgressBar(0)} 0%`);
 
     // Real progress (stage based) instead of a fake timer; edits are throttled
@@ -1736,14 +1736,14 @@ async function processDownloadInner(chatId, url, msgId, rawMsg) {
         // The inline keyboard can hide the persistent reply keyboard on some
         // clients; bring it back a couple of seconds after the video.
         setTimeout(() => {
-            bot.sendMessage(chatId, str.video_ready_msg, makeChatBox(chatId)).catch(() => {});
+            bot.sendMessage(chatId, str.video_ready_msg, makeChatBox(chatId, lang)).catch(() => {});
         }, 2500);
     } catch (e) {
         console.error('processDownload failed:', e && e.message);
         await cleanupLoading();
         await setMsgReaction(chatId, msgId, '💩');
         const tooBig = e && (e.code === 'FILE_TOO_LARGE');
-        await bot.sendMessage(chatId, tooBig ? str.error_big : str.error_fetch, makeChatBox(chatId)).catch(() => {});
+        await bot.sendMessage(chatId, tooBig ? str.error_big : str.error_fetch, makeChatBox(chatId, lang)).catch(() => {});
     } finally {
         media.safeUnlink(...tmpFiles);
     }

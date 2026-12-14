@@ -12,6 +12,7 @@ import { openUploaderSheet } from './sheets.js';
 const PAGE = 10;
 let feed, items = [], active = -1, loadingMore = false, hasMore = true, running = false;
 let soundBlocked = false, viewed = new Set(), viewTimer = null, raf = 0, firstReady = false;
+let activeLoadTimer = null;
 let zoom = { s: 1, x: 0, y: 0 };
 
 const reelEl = (i) => feed.children[i];
@@ -147,11 +148,11 @@ function syncSources(i) {
   for (let k = 0; k < feed.children.length; k++) {
     const v = videoEl(k);
     if (!v) continue;
-    const want = Math.abs(k - i) <= 1;
+    const want = k >= i - 1 && k <= i + 2;
     if (want) {
       if (!v.getAttribute('src')) {
         v.src = v.dataset.src;
-        v.preload = k === i || k === i + 1 ? 'auto' : 'metadata';
+        v.preload = 'auto';
         v.load();
       }
     } else if (v.getAttribute('src')) {
@@ -170,6 +171,7 @@ function setActive(i) {
   const el = reelEl(i);
   el.classList.add('in');
   syncSources(i);
+  watchActiveLoad(i);
   seenAddLater(items[i]);
   if (running) playActive();
   if (i >= items.length - 3) loadMore();
@@ -205,7 +207,11 @@ function pauseAll() { clearTimeout(viewTimer); const v = videoEl(active); if (v)
 
 export function setRunning(on_) {
   running = on_;
-  if (on_) { if (active >= 0) playActive(); else if (feed.children.length) setActive(0); tick(); }
+  if (on_) {
+    if (active >= 0) { watchActiveLoad(active); playActive(); }
+    else if (feed.children.length) setActive(0);
+    tick();
+  }
   else pauseAll();
 }
 
@@ -361,15 +367,43 @@ function markReady(v) {
   if (!v || v.tagName !== 'VIDEO' || v.classList.contains('ready')) return;
   v.classList.add('ready');
   v.closest('.reel').classList.add('ready');
+  if (v === videoEl(active)) clearTimeout(activeLoadTimer);
   if (!firstReady) { firstReady = true; emit('feed:ready'); }
+}
+
+function watchActiveLoad(i) {
+  clearTimeout(activeLoadTimer);
+  activeLoadTimer = setTimeout(() => {
+    const v = videoEl(i);
+    if (running && active === i && v && !v.classList.contains('ready')) skipUnavailable(i);
+  }, 6500);
 }
 
 const retries = new WeakMap();
 function retryVideo(v) {
   const n = retries.get(v) || 0;
-  if (n >= 2) return;
+  if (n >= 2) { if (v === videoEl(active)) skipUnavailable(active); return; }
   retries.set(v, n + 1);
-  setTimeout(() => { if (v.getAttribute('src')) { v.load(); if (v === videoEl(active) && running) v.play().catch(() => {}); } }, 800 * (n + 1));
+  setTimeout(() => {
+    if (!v.getAttribute('src')) return;
+    v.load();
+    if (v === videoEl(active) && running) {
+      watchActiveLoad(active);
+      v.play().catch(() => {});
+    }
+  }, 800 * n);
+}
+
+async function skipUnavailable(i) {
+  if (!running || active !== i) return;
+  clearTimeout(activeLoadTimer);
+  if (i + 1 < feed.children.length) { scrollTo(i + 1); return; }
+  await loadMore();
+  if (active === i && i + 1 < feed.children.length) scrollTo(i + 1);
+  else if (active === i && feed.children.length) {
+    pauseAll();
+    stateMessage('wifi', t('video_unavailable'), t('video_unavailable_sub'), true);
+  }
 }
 
 function togglePlay() {
