@@ -23,7 +23,9 @@ const D = {
     open_chat: 'Open chat', report: 'Report', size: 'Video size', date: 'Upload date', likes: 'Likes',
     report_q: 'Do you want to report this video?', reported: 'Report sent', link_copied: 'Link copied',
     saved_toast: 'Saved. Sent to your chat', unsaved_toast: 'Removed from saved', settings_saved: 'Saved',
-    guest: 'Guest', ads: 'Ads', no_caption: 'No caption', mb: 'MB', unknown: 'Unknown', fail: 'Something went wrong'
+    guest: 'Guest', ads: 'Ads', no_caption: 'No caption', mb: 'MB', unknown: 'Unknown', fail: 'Something went wrong',
+    exit_title: 'Leave Reels?', exit_message: 'Your feed will be right here when you come back.', exit_close: 'Close App', exit_continue: 'Continue Scrolling',
+    video_unavailable: 'This video is unavailable', video_unavailable_sub: 'We could not load another video. Try again in a moment.'
   },
   bn: {
     tab_reels: 'রিলস', tab_search: 'সার্চ', tab_notifications: 'নোটিফিকেশন', tab_profile: 'প্রোফাইল',
@@ -47,7 +49,9 @@ const D = {
     open_chat: 'চ্যাট খুলুন', report: 'রিপোর্ট', size: 'ভিডিও সাইজ', date: 'আপলোড তারিখ', likes: 'লাইক',
     report_q: 'ভিডিওটি রিপোর্ট করতে চান?', reported: 'রিপোর্ট পাঠানো হয়েছে', link_copied: 'লিংক কপি হয়েছে',
     saved_toast: 'সেভ হয়েছে। আপনার চ্যাটে পাঠানো হয়েছে', unsaved_toast: 'সেভ থেকে সরানো হয়েছে', settings_saved: 'সেভ হয়েছে',
-    guest: 'অতিথি', ads: 'বিজ্ঞাপন', no_caption: 'ক্যাপশন নেই', mb: 'এমবি', unknown: 'অজানা', fail: 'কিছু একটা ভুল হয়েছে'
+    guest: 'অতিথি', ads: 'বিজ্ঞাপন', no_caption: 'ক্যাপশন নেই', mb: 'এমবি', unknown: 'অজানা', fail: 'কিছু একটা ভুল হয়েছে',
+    exit_title: 'রিলস থেকে বের হবেন?', exit_message: 'আবার ফিরলে আপনার ফিড এখানেই থাকবে।', exit_close: 'অ্যাপ বন্ধ করুন', exit_continue: 'স্ক্রল চালিয়ে যান',
+    video_unavailable: 'ভিডিওটি চালানো যাচ্ছে না', video_unavailable_sub: 'আরেকটি ভিডিও লোড করা যায়নি। কিছুক্ষণ পর আবার চেষ্টা করুন।'
   }
 };
 

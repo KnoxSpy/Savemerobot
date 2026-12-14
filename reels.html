@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="bn">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#000000">
+  <meta name="color-scheme" content="dark light">
+  <title>SnapSaving Reels</title>
+  <link rel="stylesheet" href="/static/css/tokens.css">
+  <link rel="stylesheet" href="/static/css/base.css">
+  <link rel="stylesheet" href="/static/css/pages.css">
+  <link rel="stylesheet" href="/static/css/feed.css">
+  <link rel="stylesheet" href="/static/css/nav.css">
+  <link rel="stylesheet" href="/static/css/sheets.css">
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+</head>
+<body data-tab="reels">
+  <div id="splash" aria-label="Loading Reels"><span class="ring"></span></div>
+  <main id="app">
+    <section class="page active" id="page-reels" aria-label="Reels">
+      <div class="feed-top">
+        <span class="feed-title">Reels</span>
+        <div class="feed-tools">
+          <button class="icon-btn" id="btnRefresh" type="button" aria-label="Refresh feed"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5A8 8 0 106.3 17.7"/><path d="M20.5 4.5v7h-7"/></svg></button>
+          <button class="icon-btn" id="btnSound" type="button" aria-label="Toggle sound"></button>
+        </div>
+      </div>
+      <button class="unmute-pill" id="unmutePill" type="button" data-i18n="tap_unmute"></button>
+      <div class="speed-chip" id="speedChip">2×</div>
+      <div class="feed" id="feed" aria-live="polite"></div>
+    </section>
+
+    <section class="page plain scroll" id="page-search" aria-label="Search">
+      <header class="page-head" id="searchHead">
+        <h1 class="large-title" data-i18n="search_title"></h1>
+        <div class="searchbar" id="searchbar">
+          <label class="field" id="searchField">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.8"/><path d="M20 20l-4.2-4.2"/></svg>
+            <input id="searchInput" type="search" autocomplete="off" data-i18n-ph="search_ph">
+            <button class="clear" id="searchClear" type="button" aria-label="Clear search"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+          </label>
+          <button class="cancel" id="searchCancel" type="button" data-i18n="cancel"></button>
+        </div>
+      </header>
+      <div id="searchBody"></div>
+    </section>
+
+    <section class="page plain scroll" id="page-notifications" aria-label="Notifications">
+      <header class="page-head" id="notifHead">
+        <h1 class="large-title"><span data-i18n="notif_title"></span><button class="link" id="notifMarkRead" type="button" data-i18n="mark_read"></button></h1>
+      </header>
+      <div id="notifBody"></div>
+    </section>
+
+    <section class="page plain scroll" id="page-profile" aria-label="Profile">
+      <header class="page-head" id="profileHead">
+        <h1 class="large-title" data-i18n="profile_title"></h1>
+      </header>
+      <div id="profileBody"></div>
+    </section>
+  </main>
+
+  <nav class="tabbar" aria-label="Main navigation">
+    <button class="tab active" type="button" data-tab="reels"><svg class="ic fillable" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><path class="cut" d="M10 8.2v7.6l6.2-3.8z"/></svg><span data-i18n="tab_reels"></span></button>
+    <button class="tab" type="button" data-tab="search"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.8"/><path d="M20 20l-4.2-4.2"/></svg><span data-i18n="tab_search"></span></button>
+    <button class="tab" type="button" data-tab="notifications"><svg class="ic fillable" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9a6 6 0 1112 0c0 6.5 2.5 7.6 2.5 7.6h-17S6 15.5 6 9"/><path d="M10.2 20.2a2 2 0 003.6 0"/></svg><span data-i18n="tab_notifications"></span><span class="badge" id="notifBadge"></span></button>
+    <button class="tab" type="button" data-tab="profile"><svg class="ic fillable" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4.2"/><path d="M4 21c0-4.2 3.6-6.6 8-6.6s8 2.4 8 6.6"/></svg><span data-i18n="tab_profile"></span></button>
+  </nav>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+  <div class="sheet" id="uploaderSheet" aria-hidden="true">
+    <div class="scrim"></div>
+    <section class="panel" role="dialog" aria-modal="true" aria-label="Video details">
+      <div class="grab"><i></i></div>
+      <div id="uploaderBody"></div>
+    </section>
+  </div>
+  <div class="exit-backdrop" id="exitDialog" hidden>
+    <section class="exit-dialog" role="dialog" aria-modal="true" aria-labelledby="exitTitle" aria-describedby="exitMessage">
+      <span class="exit-mark" aria-hidden="true">S</span>
+      <h2 id="exitTitle" data-i18n="exit_title"></h2>
+      <p id="exitMessage" data-i18n="exit_message"></p>
+      <button class="exit-close" id="exitClose" type="button" data-i18n="exit_close"></button>
+      <button class="exit-continue" id="exitContinue" type="button" data-i18n="exit_continue"></button>
+    </section>
+  </div>
+  <script type="module" src="/static/js/app.js"></script>
+</body>
+</html>
