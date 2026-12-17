@@ -360,8 +360,6 @@ async function getSettingsKeyboard(chatId) {
     };
 }
 
-app.get('/', (req, res) => { res.send('Bot is running...'); });
-
 // Polled by the admin dashboard to show live Server / Bot API / Database
 // status plus response time, and the current total video count.
 app.get('/api/admin/health', async (req, res) => {
@@ -408,6 +406,13 @@ const HAS_PUBLIC_BUILD = fs.existsSync(PUBLIC_DIR);
 const CSS_DIR = HAS_PUBLIC_BUILD ? path.join(PUBLIC_DIR, 'css') : __dirname;
 const JS_DIR = HAS_PUBLIC_BUILD ? path.join(PUBLIC_DIR, 'js') : __dirname;
 
+app.get(['/', '/reels', '/reels.html'], (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    res.sendFile(HAS_PUBLIC_BUILD ? path.join(PUBLIC_DIR, 'reels.html') : path.join(__dirname, 'reels.html'));
+});
+
 app.use('/static/css', express.static(CSS_DIR, {
     maxAge: 0,
     etag: true,
@@ -429,13 +434,6 @@ app.use('/static', express.static(PUBLIC_DIR, {
         }
     }
 }));
-app.get(['/reels', '/reels.html'], (req, res) => {
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-    res.setHeader('Pragma', 'no-cache');
-    res.setHeader('Expires', '0');
-    res.sendFile(HAS_PUBLIC_BUILD ? path.join(PUBLIC_DIR, 'reels.html') : path.join(__dirname, 'reels.html'));
-});
-
 app.get('/api/admin/data', async (req, res) => {
     try {
         const today = new Date().toISOString().split('T')[0];
